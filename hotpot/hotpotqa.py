@@ -64,13 +64,18 @@ class HotPotQATask(Task):
 
     @staticmethod
     def generate_self_reflection(z, question):
+        """
+        z: failed trajectories with unique final answers
+        question: prompt (thought, action, observation sequence)
+        """
         reflection_mapping = []
         trajectories = ""
 
         sampled_items = random.sample(z, min(3, len(z)))
         failed_trajectories = "\n".join([f"{question}\n{traj}\n" for traj in z])
         failed_trajectories = [f"Question: {traj}" for traj in failed_trajectories.split("Question: ")[1:]]
-        
+        # list of Question: {question}\n{traj}
+
         for traj in failed_trajectories:
             trajectories += traj
             
@@ -79,6 +84,7 @@ class HotPotQATask(Task):
             reflection = gpt(reflect_prompt)
             
             trajectories += "Reflection: " + reflection[0] + "\n"
+            # add reflection to each failed trajectory
             
             reflection_mapping.append({
                 'question': question,
@@ -90,6 +96,9 @@ class HotPotQATask(Task):
 
     @staticmethod
     def cot_prompt_wrap(x: str, y: str = '', reflection_mapping_list=[]):
+        """
+        x: prompt (thought, action, observation) sequence
+        """
         question = x
         input = x + y
         trajectories = ""

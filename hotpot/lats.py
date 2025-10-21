@@ -7,12 +7,12 @@ import requests
 import logging
 import random
 
-env = wikienv.WikiEnv()
+env = wikienv.WikiEnv() # simulated environment where an agent can issue queries (search or lookup)
 env = wrappers.HotPotQAWrapper(env, split="train")
 env = wrappers.LoggingWrapper(env)
 
 global reflection_map
-global failed_trajectories
+global failed_ajectories
 reflection_map = []
 failed_trajectories = []
 
@@ -56,20 +56,31 @@ def get_values(task, x, ys, n_evaluate_sample, cache_value=True):
     return values
 
 def get_samples(task, x, y, n_generate_sample, prompt_sample, stop):
+    """
+    x: prompt (thought, action, observation sequence)
+    y: what action to have (ex: Thought, )
+    n_generate_sample: samples to get
+    prompt_sample: cot or standard
+    stop: stopping word?
+    """
     global failed_trajectories
     global reflection_map
     unique_trajectories = get_unique_trajectories(failed_trajectories)
+    # get failed trajectories with unique final answers
     if len(unique_trajectories) > len(reflection_map) and len(unique_trajectories) < 4:
         print("generating reflections")
+        # list of dictionaries with keys (question, trajectory, reflection)
         reflection_map = task.generate_self_reflection(unique_trajectories, x)
     if prompt_sample == 'standard':
         prompt = task.standard_prompt_wrap(x, y)
     elif prompt_sample == 'cot':
+        # get the next Thought and Action prompt
         prompt = task.cot_prompt_wrap(x, y, reflection_map)
     else:
         raise ValueError(f'prompt_sample {prompt_sample} not recognized')
     logging.info(f"PROMPT: {prompt}")
     samples = gpt(prompt, n=n_generate_sample, stop=stop)
+    # list of next Thought and action 
     return [y + _ for _ in samples]
 
 def get_unique_trajectories(failed_trajectories, num=5):
@@ -99,6 +110,7 @@ class Node:
         self.em = 0  # Exact match, evaluation metric
 
     def uct(self):
+        # calculates uct scores
         if self.visits == 0:
             return self.value
         return self.value / self.visits + np.sqrt(2 * np.log(self.parent.visits) / self.visits)
@@ -150,6 +162,7 @@ def collect_all_nodes(node):
         return nodes
 
 def collect_trajectory(node):
+    # get the trajectory from root to that node
     trajectory = []
     while node:
         trajectory.append(str(node))
@@ -157,11 +170,15 @@ def collect_trajectory(node):
     return '\n'.join(reversed(trajectory))
 
 def lats_search(args, task, idx, iterations=30, to_print=True):
+    """
+    idx: index for the question
+    iterations: number of iterations to run for LATs?
+    """
     global gpt
     global failed_trajectories
     global reflection_map
     gpt = partial(gpt, model=args.backend, temperature=args.temperature)
-    x = env.reset(idx=idx)
+    x = env.reset(idx=idx) # gets the initial question
     if to_print:
         print(idx, x)
     root = Node(state=None, question=x)
@@ -171,9 +188,9 @@ def lats_search(args, task, idx, iterations=30, to_print=True):
     reflection_map = []
     logging.basicConfig(filename=args.log, level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s', filemode='a')
 
-    for i in range(iterations):
+    for i in range(iterations): # each iteration in MCTs
         logging.info(f"Iteration {i + 1}...")
-        node = select_node(root)
+        node = select_node(root) # select a node from the root
 
         while node is None or (node.is_terminal and node.reward != 1):
             logging.info(f"Need to backtrack or terminal node with reward 0 found at iteration {i + 1}, reselecting...")
@@ -187,7 +204,7 @@ def lats_search(args, task, idx, iterations=30, to_print=True):
             logging.info(f"Terminal node with reward 1 found at iteration {i + 1}")
             return node.state, node.value, all_nodes, node.reward, node.em
         
-        expand_node(node, args, task)
+        expand_node(node, args, task) # expand on the selected node
 
         while node.is_terminal or not node.children:
             logging.info(f"Depth limit node found at iteration {i + 1}, reselecting...")
@@ -196,6 +213,7 @@ def lats_search(args, task, idx, iterations=30, to_print=True):
 
         value = evaluate_node(node, args, task)
         # Find the child with the highest value
+        # roll out from each child of the node and get its average reward if non-terminating, or final reward if terminating
         reward, terminal_node = rollout(max(node.children, key=lambda child: child.value), args, task, idx, max_depth=4)
 
         terminal_nodes.append(terminal_node)
@@ -205,6 +223,7 @@ def lats_search(args, task, idx, iterations=30, to_print=True):
             return terminal_node.state, terminal_node.value, [], terminal_node.reward, terminal_node.em
 
         backpropagate(terminal_node, reward)
+        # collect all nodes from the root
         all_nodes = [(node, node.value) for node in collect_all_nodes(root)]
 
         # Check for terminal nodes with a reward of 1
@@ -212,6 +231,7 @@ def lats_search(args, task, idx, iterations=30, to_print=True):
         if terminal_nodes_with_reward_1:
             logging.info(f"Terminal node with reward 1 found at iteration {i + 1}")
             best_node = max(terminal_nodes_with_reward_1, key=lambda x: x.value)
+            # if reaches any terminal state, then return the terminal node with the best value
             return best_node.state, best_node.value, all_nodes, best_node.reward, best_node.em
     
         for j, (node, value) in enumerate(all_nodes):
@@ -221,6 +241,7 @@ def lats_search(args, task, idx, iterations=30, to_print=True):
 
     all_nodes_list = collect_all_nodes(root)
     all_nodes_list.extend(terminal_nodes)
+    # get the node with the best reward
     best_child = max(all_nodes_list, key=lambda x: x.reward)
     failed_trajectories = []
     if best_child.reward == 1:
@@ -239,20 +260,24 @@ def select_node(node):
         terminal_status = [child.is_terminal for child in node.children]
         
         if len(terminal_children) == len(node.children):
-            logging.info(f"All children are terminal at depth {node.depth}. Backtracking...")
+            logging.info(f"All children are terminal at depth {node.depth}. Backtracking...") 
+            # set node to its parent node if it only contains terminating children
             if node.parent:  
                 node.parent.children.remove(node)
             node = node.parent  
             continue  
         
-        node_with_reward_1 = next((child for child in terminal_children if child.reward == 1), None)
+        node_with_reward_1 = next((child for child in terminal_children if child.reward == 1), None) # get terminal child nodes with reward = 1
         if node_with_reward_1:
             logging.info(f"Found terminal node with reward 1 at depth {node.depth}.")
+            # return node with reward = 1 if there is any
             return node_with_reward_1
         
         node = max((child for child in node.children if not child.is_terminal), key=lambda child: child.uct(), default=None)
+        # select the maximum node based on uct score
 
         while node.is_terminal and node.reward != 1:
+            # if the selected node is a terminal child and reward is not 1, select a non-terminating child node with the highest uct score
             node = max((child for child in node.parent.children if not child.is_terminal), key=lambda child: child.uct(), default=None)
             
         logging.info(f"Selected node at depth {node.depth} with UCT {node.uct()}.")
@@ -271,7 +296,7 @@ def expand_node(node, args, task):
 def rollout(node, args, task, idx, max_depth=4):
     logging.info("ROLLING OUT")
     depth = node.depth
-    n = 5
+    n = 5 # numbers to actions to sample during rollout
     rewards = [0]
     while not node.is_terminal and depth < max_depth:
         # Generate new states
@@ -288,8 +313,10 @@ def rollout(node, args, task, idx, max_depth=4):
         child_prompts = [generate_prompt(child) for child in new_states if not child.is_terminal and child is not None]
         #new_state = new_state[0]
         while len(values) == 0:
+            # get value for each child 
             values = get_values(task, node.question, child_prompts, args.n_evaluate_sample)
         max_value_index = values.index(max(values))
+        # keep rolling out by selecting the best child until hit a maximum depth or a terminal state
         rewards.append(max(values))
         node = new_states[max_value_index] 
         depth += 1
@@ -297,11 +324,12 @@ def rollout(node, args, task, idx, max_depth=4):
             rewards = [-1]
     
     logging.info("ROLLOUT FINISHED")
+    # average of rewards along the path
     return sum(rewards) / len(rewards), node
 
 def generate_new_states(node, args, task, n):
     global failed_trajectories
-    prompt = generate_prompt(node)
+    prompt = generate_prompt(node) # add thought, action, and observation to the prompt from parent up to the root (trjectory)
     sampled_actions = get_samples(task, prompt, f"Thought {node.depth + 1}: ", n, prompt_sample=args.prompt_sample, stop="Observation")
     logging.info(f"SAMPLED ACTION: {sampled_actions}")
     tried_actions = []
@@ -310,6 +338,7 @@ def generate_new_states(node, args, task, n):
     for action in sampled_actions:
         new_state = node.state.copy()  # Make a copy of the parent node's state
 
+        # get the though and action from the LLM
         thought_line = next((line.split(":")[1].strip() for line in action.split("\n") if line.startswith(f"Thought {node.depth + 1}")), '')
         action_line = next((line.split(":")[1].strip() for line in action.split("\n") if line.startswith("Action") and ":" in line), None)
 
@@ -319,12 +348,14 @@ def generate_new_states(node, args, task, n):
         if unique_key in unique_states:
             continue  # Skip if this state already exists
 
+        # add actions that are tried
         tried_actions.append(action_line)
         
         if action_line:
             action_type = action_line.split('[')[0] if '[' in action_line else action_line
             action_param = action_line.split('[')[1].split(']')[0] if '[' in action_line else ""
 
+            # submit query and get the observation
             obs, r, done, info = step(env, f"{action_type.lower()}[{action_param}]")
 
             # Update the new state dictionary
@@ -342,6 +373,7 @@ def generate_new_states(node, args, task, n):
             logging.info(f"NEW NODE: {new_node}")
             logging.info(f"Feedback: {info}")
 
+            # TODO: check what is the shape of each failed trajectory (it is the string repr) then gets changed with node_trajectory_to_text
             if new_node.is_terminal and r == 0:
                 trajectory = collect_trajectory(new_node)
                 #print(trajectory)
@@ -400,6 +432,7 @@ def backpropagate(node, value):
         node = node.parent
 
 def generate_prompt(node):
+   # generate entire history prompt for the node
     trajectory = []
     question = node.question
     while node:

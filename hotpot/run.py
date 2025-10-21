@@ -23,7 +23,7 @@ def run(args):
     task_accs = []
     info = []
 
-    for i in range(args.task_start_index, args.task_end_index):
+    for i in range(args.task_start_index, args.task_end_index): # index for the questions HotpotQA[task_start_index:task_end_index]
         # solve
         if args.algorithm == 'lats':
             state, value, all_nodes, reward, em = lats_search(args, task, i, args.iterations, True)
@@ -49,12 +49,12 @@ def parse_args():
     args = argparse.ArgumentParser()
     args.add_argument('--backend', type=str, choices=['gpt-4', 'gpt-3.5-turbo', 'gpt-3.5-turbo-16k', 'gpt-3.5-turbo-0613'], default='gpt-3.5-turbo-0613')
     args.add_argument('--temperature', type=float, default=1.0)
-    args.add_argument('--task_start_index', type=int, default=900)
-    args.add_argument('--task_end_index', type=int, default=1000)
-    args.add_argument('--prompt_sample', type=str, choices=['standard', 'cot'])
-    args.add_argument('--n_generate_sample', type=int, default=1)  
-    args.add_argument('--n_evaluate_sample', type=int, default=1)
-    args.add_argument('--iterations', type=int, default=50)
+    args.add_argument('--task_start_index', type=int, default=900) # 0 for LATS
+    args.add_argument('--task_end_index', type=int, default=1000) # 100 for LATS
+    args.add_argument('--prompt_sample', type=str, choices=['standard', 'cot']) # cot for LATS
+    args.add_argument('--n_generate_sample', type=int, default=1)  # number of times to prompt during expansion/sampling
+    args.add_argument('--n_evaluate_sample', type=int, default=1) # number of times to prompt for state evaluation
+    args.add_argument('--iterations', type=int, default=50) # maximum number of trajectories to sample (number of iterations in LATS?)
     args.add_argument('--log', type=str)
     args.add_argument('--algorithm', type=str, choices=['lats', 'rap', 'tot'])
 
