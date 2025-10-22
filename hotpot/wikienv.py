@@ -63,18 +63,18 @@ class WikiEnv(gym.Env):
     # find all paragraphs
     if self.page is None:
       return []
-    paragraphs = self.page.split("\n")
+    paragraphs = self.page.split("\n") # get a list of paragraphs from the wiki page
     paragraphs = [p.strip() for p in paragraphs if p.strip()]
 
     # find all sentence
     sentences = []
     for p in paragraphs:
-      sentences += p.split('. ')
+      sentences += p.split('. ') # get a list of sentences
     sentences = [s.strip() + '.' for s in sentences if s.strip()]
 
     parts = sentences
     parts = [p for p in parts if keyword.lower() in p.lower()]
-    return parts
+    return parts # find list of setences with the keyword
 
   @staticmethod
   def get_page_obs(page):
@@ -87,7 +87,7 @@ class WikiEnv(gym.Env):
     for p in paragraphs:
       sentences += p.split('. ')
     sentences = [s.strip() + '.' for s in sentences if s.strip()]
-    return ' '.join(sentences[:5])
+    return ' '.join(sentences[:5]) # get first 5 sentences
 
     # ps = page.split("\n")
     # ret = ps[0]
@@ -106,12 +106,12 @@ class WikiEnv(gym.Env):
     self.search_time += time.time() - old_time
     self.num_searches += 1
     soup = BeautifulSoup(response_text, features="html.parser")
-    result_divs = soup.find_all("div", {"class": "mw-search-result-heading"})
+    result_divs = soup.find_all("div", {"class": "mw-search-result-heading"}) # gives a list of search results
     if result_divs:  # mismatch
       self.result_titles = [clean_str(div.get_text().strip()) for div in result_divs]
       self.obs = f"Could not find {entity}. Similar: {self.result_titles[:5]}."
     else:
-      page = [p.get_text().strip() for p in soup.find_all("p") + soup.find_all("ul")]
+      page = [p.get_text().strip() for p in soup.find_all("p") + soup.find_all("ul")] # all paragraph and list contents on the page
       if any("may refer to:" in p for p in page):
         self.search_step("[" + entity + "]")
       else:
@@ -121,8 +121,8 @@ class WikiEnv(gym.Env):
             self.page += clean_str(p)
             if not p.endswith("\n"):
               self.page += "\n"
-        self.obs = self.get_page_obs(self.page)
-        self.lookup_keyword = self.lookup_list = self.lookup_cnt = None
+        self.obs = self.get_page_obs(self.page) # get the first 5 sentences
+        self.lookup_keyword = self.lookup_list = self.lookup_cnt = None # reset all the keyword lookups
   
   def step(self, action):
     reward = 0
@@ -132,12 +132,12 @@ class WikiEnv(gym.Env):
     #   done = True
     #   return self.obs, reward, done, self._get_info()
     
-    if action.startswith("search[") and action.endswith("]"):
+    if action.startswith("search[") and action.endswith("]"): # search action
       entity = action[len("search["):-1]
       # entity_ = entity.replace(" ", "_")
       # search_url = f"https://en.wikipedia.org/wiki/{entity_}"
       self.search_step(entity)
-    elif action.startswith("lookup[") and action.endswith("]"):
+    elif action.startswith("lookup[") and action.endswith("]"): # lookup action
       keyword = action[len("lookup["):-1]
       if self.lookup_keyword != keyword:  # reset lookup
         self.lookup_keyword = keyword
